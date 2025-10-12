@@ -15,7 +15,7 @@ namespace MTGODecklistCache.Updater.Mtgo
 {
     internal static class TournamentLoader
     {
-        public static CacheItem GetTournamentDetails(Tournament tournament)
+        public static CacheItem? GetTournamentDetails(Tournament tournament)
         {
             string htmlContent;
             using (WebClient client = new WebClient())
@@ -25,7 +25,14 @@ namespace MTGODecklistCache.Updater.Mtgo
 
             var htmlRows = htmlContent.Replace("\r", "").Split("\n");
 
-            var dataRow = htmlRows.Select(l => l.Trim()).First(l => l.StartsWith("window.MTGO.decklists.data = "));
+            var dataRow = htmlRows.Select(l => l.Trim()).FirstOrDefault(l => l.StartsWith("window.MTGO.decklists.data = "));
+
+            if (dataRow == null)
+            {
+                Console.WriteLine($"No decklist found for '{tournament.Name}'");
+                return null;
+            }
+
             string jsonData = new String(dataRow.Skip(29).SkipLast(1).ToArray());
 
             dynamic eventJson = JsonConvert.DeserializeObject(jsonData);
