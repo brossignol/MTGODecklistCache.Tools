@@ -437,7 +437,7 @@ namespace MTGODecklistCache.Updater.MtgMelee.Client
         private static WebClient GetClient()
         {
             var client = new WebClient();
-            client.Headers.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:130.0) Gecko/20100101 Firefox/130.0");
+            client.Headers.Add("User-Agent", "python-requests (actually it's c# webclient)");
             return client;
         }
 
