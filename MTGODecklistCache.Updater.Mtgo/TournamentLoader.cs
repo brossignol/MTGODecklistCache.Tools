@@ -51,6 +51,10 @@ namespace MTGODecklistCache.Updater.Mtgo
 
             var decks = ParseDecks(tournament, type, winloss, eventJson);
 
+			if (decks == null) {
+				Console.WriteLine("Null decks");
+				return null;
+			}
             if (standing != null) decks = OrderNormalizer.ReorderDecks(decks, standing, bracket, bracket != null);
 
             return new CacheItem()
