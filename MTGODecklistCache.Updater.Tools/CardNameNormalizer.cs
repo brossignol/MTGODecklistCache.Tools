@@ -17,6 +17,7 @@ namespace MTGODecklistCache.Updater.Tools
 
         static CardNameNormalizer()
         {
+			/*
             AddMultinameCards("is:split", (f, b) => $"{f} // {b}");
             AddMultinameCards("is:dfc -is:extra", (f, b) => $"{f}");
             AddMultinameCards("is:adventure", (f, b) => $"{f}");
@@ -43,13 +44,14 @@ namespace MTGODecklistCache.Updater.Tools
             _normalization.Add("\"Magnifying Glass Enthusiast\"", "Jacob Hauken, Inspector");
             _normalization.Add("\"Voltaic Visionary\"", "Voltaic Visionary");
             _normalization.Add("Goblin", "_____ Goblin");
+			*/
         }
 
         public static string Normalize(string card)
         {
             card = card.Trim();
-            if (card.StartsWith(_alchemyPrefix)) card = card.Substring(_alchemyPrefix.Length);
-            if (_normalization.ContainsKey(card)) card = _normalization[card];
+            //if (card.StartsWith(_alchemyPrefix)) card = card.Substring(_alchemyPrefix.Length);
+            //if (_normalization.ContainsKey(card)) card = _normalization[card];
             return card;
         }
 
