@@ -3,9 +3,13 @@ using MTGODecklistCache.Updater.Model.Sources;
 using MTGODecklistCache.Updater.MtgMelee;
 using Newtonsoft.Json;
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Threading.Tasks;
 using System.Numerics;
 using System.Text.Json.Serialization;
 
@@ -41,10 +45,33 @@ namespace MTGODecklistCache.Updater.App
 
             bool includeLeagues = args.Length < 5 || args[4].ToLowerInvariant() != "skipleagues";
 
-            if (useMtgo) UpdateFolder(cacheFolder, new Mtgo.MtgoSource(includeLeagues), startDate, endDate);
-            if (useManatraders) UpdateFolder(cacheFolder, new ManaTraders.ManaTradersSource(), startDate, endDate);
-            if (useMelee) UpdateFolder(cacheFolder, new MtgMelee.MtgMeleeSource(), startDate, endDate);
-            if (useTopdeck) UpdateFolder(cacheFolder, new Topdeck.TopdeckSource(), startDate, endDate);
+            // A failure in one source must not prevent the next sources from running
+            if (useMtgo) RunSource(cacheFolder, new Mtgo.MtgoSource(includeLeagues), startDate, endDate);
+            if (useManatraders) RunSource(cacheFolder, new ManaTraders.ManaTradersSource(), startDate, endDate);
+            if (useMelee) RunSource(cacheFolder, new MtgMelee.MtgMeleeSource(), startDate, endDate);
+            if (useTopdeck) RunSource(cacheFolder, new Topdeck.TopdeckSource(), startDate, endDate);
+
+            if (_failures.Count > 0)
+            {
+                Console.WriteLine($"Finished with {_failures.Count} failure(s):");
+                foreach (var failure in _failures) Console.WriteLine($"- {failure}");
+                Environment.ExitCode = 1;
+            }
+        }
+
+        static readonly List<string> _failures = new List<string>();
+
+        static void RunSource(string cacheRootFolder, ITournamentSource source, DateTime startDate, DateTime? endDate)
+        {
+            try
+            {
+                UpdateFolder(cacheRootFolder, source, startDate, endDate);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"-- Error while updating {source.Provider}: {ex}");
+                _failures.Add($"{source.Provider}: {ex.Message}");
+            }
         }
 
         static void UpdateFolder(string cacheRootFolder, ITournamentSource source, DateTime startDate, DateTime? endDate)
@@ -52,7 +79,8 @@ namespace MTGODecklistCache.Updater.App
             string cacheFolder = Path.Combine(cacheRootFolder, source.Provider);
 
             Console.WriteLine($"Downloading tournament list for {source.Provider}");
-            foreach (var tournament in source.GetTournaments(startDate, endDate).OrderBy(t => t.Date))
+            var tournaments = RunWithRetry(() => source.GetTournaments(startDate, endDate), 3);
+            foreach (var tournament in tournaments.OrderBy(t => t.Date))
             {
                 string targetFolder = Path.Combine(cacheFolder, tournament.Date.Year.ToString(), tournament.Date.Month.ToString("D2").ToString(), tournament.Date.Day.ToString("D2").ToString());
                 if (!Directory.Exists(targetFolder)) Directory.CreateDirectory(targetFolder);
@@ -65,7 +93,21 @@ namespace MTGODecklistCache.Updater.App
 
                 Console.WriteLine($"- Downloading tournament {tournament.JsonFile}");
 
-                var details = RunWithRetry(() => source.GetTournamentDetails(tournament), 3);
+                CacheItem details;
+                try
+                {
+                    details = RunWithRetry(() => source.GetTournamentDetails(tournament), 3);
+                }
+                catch (Exception ex)
+                {
+                    // Skip this tournament without writing its file: it will be retried on the next run
+                    Console.WriteLine();
+                    Console.WriteLine($"-- Error while downloading {tournament.JsonFile}, skipping: {ex}");
+                    _failures.Add($"{source.Provider} {tournament.JsonFile}: {ex.Message}");
+                    if (Directory.GetFiles(targetFolder).Length == 0) Directory.Delete(targetFolder);
+                    continue;
+                }
+
                 if (details == null)
                 {
                     Console.WriteLine($"-- Tournament has no data, skipping");
@@ -100,18 +142,21 @@ namespace MTGODecklistCache.Updater.App
                 {
                     return action();
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (IsTransient(ex) && retryCount < maxAttempts)
                 {
-                    if (retryCount < maxAttempts)
-                    {
-                        Console.WriteLine($"-- Error '{ex.Message.Trim('.')}' during call, retrying ({++retryCount}/{maxAttempts})");
-                    }
-                    else
-                    {
-                        throw;
-                    }
+                    Console.WriteLine($"-- Error '{ex.Message.Trim('.')}' during call, retrying ({++retryCount}/{maxAttempts})");
                 }
             }
+        }
+
+        // Only network-like errors are worth retrying: a parsing error will fail the same way every time
+        static bool IsTransient(Exception ex)
+        {
+            for (var e = ex; e != null; e = e.InnerException)
+            {
+                if (e is WebException || e is HttpRequestException || e is IOException || e is TimeoutException || e is TaskCanceledException) return true;
+            }
+            return false;
         }
     }
 }

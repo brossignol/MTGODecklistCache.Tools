@@ -17,6 +17,8 @@ namespace MTGODecklistCache.Updater.MtgMelee.Client
 {
     public class MtgMeleeClient
     {
+        private static readonly Regex CardLineRegex = new Regex(@"^(?<count>\d+)x?\s+(?<name>.+)$", RegexOptions.Compiled);
+
         public MtgMeleeTournamentInfo GetTournament(Uri uri)
         {
             int tournamentId = int.Parse(uri.AbsolutePath.Trim('/').Split('/').Last());
@@ -148,8 +150,15 @@ namespace MTGODecklistCache.Updater.MtgMelee.Client
             HtmlDocument deckDoc = new HtmlDocument();
             deckDoc.LoadHtml(deckPageContent);
 
-            HtmlNode decklist = deckDoc.DocumentNode.SelectSingleNode("//pre[@id='decklist-text' and @class='d-none']");
-            var cardList = decklist.InnerHtml.Split("\r\n", StringSplitOptions.RemoveEmptyEntries).ToArray();
+            HtmlNode decklist = deckDoc.DocumentNode.SelectSingleNode("//pre[@id='decklist-text']");
+            if (decklist == null) throw new FormatException($"Cannot find decklist text in page {uri}");
+
+            // Melee may encode line breaks as HTML entities (&#xA;) and use \n or \r\n: decode first, then split on any line break
+            var cardList = WebUtility.HtmlDecode(decklist.InnerHtml)
+                .Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(l => l.Trim())
+                .Where(l => l.Length > 0)
+                .ToArray();
 
             string playerUrl = deckDoc.DocumentNode.SelectSingleNode("//span[@class='decklist-card-title-author']/a")?.Attributes["href"]?.Value;
             string playerRaw = deckDoc.DocumentNode.SelectSingleNode("//span[@class='decklist-card-title-author']/a")?.InnerHtml;
@@ -166,16 +175,16 @@ namespace MTGODecklistCache.Updater.MtgMelee.Client
 
             foreach (var card in cardList)
             {
-                if (card == "Deck" || card == "Companion" || card == "Sideboard" || card == "" || card == "MainDeck")
+                string header = card.Replace(" ", "").ToLowerInvariant();
+                if (header == "deck" || header == "companion" || header == "sideboard" || header == "maindeck")
                 {
-                    if (card == "Companion")
+                    if (header == "companion")
                     {
-                        insideCompanion = true;
-                        insideSideboard = false;
+                        continue;
                     }
                     else
                     {
-                        if (card == "Sideboard")
+                        if (header == "sideboard")
                         {
                             insideCompanion = false;
                             insideSideboard = true;
@@ -189,11 +198,13 @@ namespace MTGODecklistCache.Updater.MtgMelee.Client
                 }
                 else
                 {
-                    if (insideCompanion) continue; // Companion is listed in its own section *and* in the sideboard as well
+                    //if (insideCompanion) continue; // Companion is listed in its own section *and* in the sideboard as well
 
-                    int splitPosition = card.IndexOf(" ");
-                    int count = Convert.ToInt32(new String(card.Take(splitPosition).ToArray()));
-                    string name = new String(card.Skip(splitPosition + 1).ToArray());
+                    var match = CardLineRegex.Match(card);
+                    if (!match.Success) throw new FormatException($"Cannot parse decklist line '{card}' in page {uri}");
+
+                    int count = int.Parse(match.Groups["count"].Value, CultureInfo.InvariantCulture);
+                    string name = match.Groups["name"].Value.Trim();
                     name = CardNameNormalizer.Normalize(name);
 
                     if (insideSideboard) sideBoard.Add(new DeckItem() { CardName = name, Count = count });
